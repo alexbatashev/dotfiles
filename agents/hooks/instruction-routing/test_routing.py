@@ -28,6 +28,8 @@ if mode == 'malformed': result = {'playbook':None}
 if '--output-last-message' in args:
     pathlib.Path(args[args.index('--output-last-message')+1]).write_text(json.dumps(result))
 else:
+    if mode == 'mise-status' and os.environ.get('MISE_QUIET') != '1':
+        print('mise ~/.config/mise/config.toml tools: claude@2.1.0')
     print(json.dumps({'structured_output':result}))
 '''
 
@@ -124,6 +126,14 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.context(self.run_hook(prompt='Fix another issue')), '')
         self.assertEqual(next(iter(self.snapshots().values())).decode().count('feature'), 1)
         self.assertEqual(json.loads(next(iter(self.snapshots().values())))['selected_playbook'], 'feature')
+
+    def test_claude_wrapper_status_does_not_break_classification(self):
+        self.env['FAKE_MODE'] = 'mise-status'
+        self.env.pop('MISE_QUIET', None)
+        self.choice('feature', ['principle-one'])
+        context = self.context(self.run_hook(client='claude'))
+        self.assertIn(self.playbook, context)
+        self.assertIn(self.p1, context)
 
     def test_nonexclusive_principles_dedup_and_new_later(self):
         self.choice('feature', ['principle-one'])

@@ -116,7 +116,7 @@ def classify(client, event, payload, cwd):
     schema = json.loads((HERE / 'route-schema.json').read_text(encoding='utf-8'))
     schema['properties']['playbook'] = {'enum': [None, *payload['playbooks']]}
     schema['properties']['principles']['items'] = {'enum': list(payload['principles'])}
-    env = dict(os.environ, AGENT_ROUTER_CHILD='1', PLAN_REVIEW_CHILD='1')
+    env = dict(os.environ, AGENT_ROUTER_CHILD='1', PLAN_REVIEW_CHILD='1', MISE_QUIET='1')
     env.pop('CLAUDECODE', None)
     timeout = float(os.environ.get('AGENT_ROUTER_TIMEOUT', '90'))
     if not 0 < timeout <= 100:

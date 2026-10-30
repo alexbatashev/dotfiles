@@ -1,4 +1,4 @@
-# [host over ssh] pwd vcs duration status ❱, modeled on hydro for fish.
+# [host over SSH or REX] pwd vcs duration status ❱, modeled on hydro for fish.
 zmodload zsh/datetime
 autoload -Uz add-zsh-hook
 
@@ -12,7 +12,7 @@ prompt_vcs_fd=0
 prompt_path=''
 prompt_command_start=''
 prompt_host=''
-[[ -n $SSH_CONNECTION ]] && prompt_host="$prompt_dim%m$prompt_undim "
+[[ -n $SSH_CONNECTION || ${+REX_SESSION} == 1 ]] && prompt_host="$prompt_dim%m$prompt_undim "
 
 prompt_render() {
   PROMPT="$prompt_host$prompt_path ${prompt_vcs:+$prompt_vcs }${prompt_duration:+$prompt_duration }$prompt_status "
