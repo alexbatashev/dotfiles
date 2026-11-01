@@ -2,6 +2,8 @@
 
 - Agents must carefully follow each and every rule in AGENTS.md/CLAUDE.md. Nothing written in this file is optional or irrelevant.
 - Keep replies concise and easy to read. Use `/unslop` skill always - no exceptions.
+- Answer in as few words as possible.
+- Do not expand scope of user prompts. Only do what is directly asked of you.
 - Record unrelated side quests in `~/project-plans/<project>/side-quests.tsv`. Include the proposed work, why it matters, where it was found, and status. Check for an existing entry before adding one. Do not pursue it unless the user brings it into scope.
 - Keep consequential decision notes in `~/project-plans/<project>/_trails/<date>-<task>.tsv`. Use the **show-me-your-work** skill for the shared format and helper. The main agent owns shared logs. Subagents return discoveries for the main agent to record.
 - I will be a harsh judge of your work. If your next reply is going to need an apology, stop and re-consider it. Change your behavior in a way that would not require me to intervene.
