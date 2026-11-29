@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install only instruction-routing runtime and its two native hook handlers."""
+"""Install instruction-routing hooks for Codex, Claude, and Cursor."""
 import argparse
 import json
 from pathlib import Path
@@ -54,15 +54,43 @@ def install(home):
             hooks[event] = groups
         if before == json.dumps(settings, sort_keys=True):
             continue
-        path.parent.mkdir(parents=True, exist_ok=True)
-        mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o600
-        if path.exists():
-            backup = path.with_name(path.name + '.instruction-routing-backup')
-            if not backup.exists():
-                shutil.copy2(path, backup)
-        atomic_json(path, settings)
-        path.chmod(mode)
+        write_settings(path, settings)
+    install_cursor(home, destination)
     return destination
+
+
+def write_settings(path, settings):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o600
+    if path.exists():
+        backup = path.with_name(path.name + '.instruction-routing-backup')
+        if not backup.exists():
+            shutil.copy2(path, backup)
+    atomic_json(path, settings)
+    path.chmod(mode)
+
+
+def install_cursor(home, destination):
+    path = home / '.cursor/hooks.json'
+    settings = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+    if not isinstance(settings, dict):
+        raise ValueError('Cursor hooks.json must be an object')
+    before = json.dumps(settings, sort_keys=True)
+    settings.setdefault('version', 1)
+    hooks = settings.setdefault('hooks', {})
+    if not isinstance(hooks, dict):
+        raise ValueError('Cursor hooks.json hooks must be an object')
+    script = 'python3 ' + shlex.quote(str(destination / 'route_instructions.py'))
+    for event, mode in (('sessionStart', 'session'), ('beforeSubmitPrompt', 'prompt'), ('preCompact', 'compact')):
+        entries = []
+        for entry in hooks.get(event) or []:
+            if isinstance(entry, dict) and owned(entry.get('command', ''), destination):
+                continue
+            entries.append(entry)
+        entries.append({'command': f'{script} cursor {mode}', 'timeout': 120})
+        hooks[event] = entries
+    if before != json.dumps(settings, sort_keys=True):
+        write_settings(path, settings)
 
 
 if __name__ == '__main__':

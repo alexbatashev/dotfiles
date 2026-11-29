@@ -55,12 +55,14 @@ def catalog(root, kind):
 
 def load_state(path):
     if not path.exists():
-        return {'version': 1, 'selected_playbook': None, 'loaded_principles': []}
+        return {'version': 1, 'selected_playbook': None, 'loaded_principles': [], 'reinject': False}
     state = json.loads(path.read_text(encoding='utf-8'))
     if (not isinstance(state, dict) or state.get('version') != 1
             or not isinstance(state.get('loaded_principles'), list)
+            or not isinstance(state.get('reinject', False), bool)
             or not (state.get('selected_playbook') is None or isinstance(state['selected_playbook'], str))):
         raise ValueError('Invalid routing state; refusing to discard session instructions')
+    state['reinject'] = state.get('reinject', False)
     seen = set()
     for entry in state['loaded_principles']:
         if (not isinstance(entry, dict) or any(not isinstance(entry.get(k), str) or not entry[k] for k in ('id', 'path'))
@@ -83,17 +85,23 @@ def recent_messages(path, client):
             item = json.loads(line)
             if item.get('isSidechain') or item.get('isMeta') or item.get('parent_tool_use_id'):
                 continue
-            message = item.get('payload', {}) if client == 'codex' and item.get('type') == 'response_item' else item.get('message', {}) if client == 'claude' else {}
+            if client == 'codex' and item.get('type') == 'response_item':
+                message = item.get('payload', {})
+            elif client in ('claude', 'cursor'):
+                message = item.get('message', {}) if isinstance(item.get('message'), dict) else item
+            else:
+                message = {}
             if client == 'codex' and message.get('type') != 'message':
                 continue
-            if message.get('role') not in ('user', 'assistant'):
+            role = message.get('role') or (item.get('role') if client == 'cursor' else None)
+            if role not in ('user', 'assistant'):
                 continue
             content = message.get('content', [])
             text = content if isinstance(content, str) else '\n'.join(
                 part['text'] for part in content if isinstance(part, dict)
                 and part.get('type') in ('text', 'input_text', 'output_text') and isinstance(part.get('text'), str))
             if text.strip() and not text.lstrip().startswith(('# AGENTS.md instructions', '<environment_context>', '<INSTRUCTIONS>', '<system-reminder>', 'Message Type:', '<subagent_notification>', '<task-notification>')):
-                messages.append({'role': message['role'], 'text': text[-2000:]})
+                messages.append({'role': role, 'text': text[-2000:]})
     return list(messages)
 
 
@@ -112,6 +120,8 @@ def codex_mcp_override(cwd):
 
 
 def classify(client, event, payload, cwd):
+    # Cursor has no headless JSON-schema mode, and `agent -p` would re-enter these hooks.
+    backend = 'claude' if client == 'cursor' else client
     policy = (HERE / 'classifier-prompt.txt').read_text(encoding='utf-8')
     schema = json.loads((HERE / 'route-schema.json').read_text(encoding='utf-8'))
     schema['properties']['playbook'] = {'enum': [None, *payload['playbooks']]}
@@ -125,8 +135,8 @@ def classify(client, event, payload, cwd):
         schema_path = Path(directory) / 'schema.json'
         result_path = Path(directory) / 'result.json'
         schema_path.write_text(json.dumps(schema), encoding='utf-8')
-        command = [client]
-        if client == 'codex':
+        command = [backend]
+        if backend == 'codex':
             command += ['exec', '--ephemeral', '--sandbox', 'read-only', '--disable', 'hooks',
                         '--skip-git-repo-check', '--output-schema', str(schema_path),
                         '--output-last-message', str(result_path)]
@@ -139,11 +149,11 @@ def classify(client, event, payload, cwd):
                         '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
                         '--settings', '{"disableAllHooks":true}', '--no-session-persistence',
                         '--no-chrome', '--disable-slash-commands', '--safe-mode', '--system-prompt', policy]
-        if event.get('model'):
+        if event.get('model') and client != 'cursor':
             if not isinstance(event['model'], str):
                 raise ValueError('Hook model must be a model name string')
             command += ['--model', event['model']]
-        if client == 'codex':
+        if backend == 'codex':
             command += ['-']
         request = policy + '\n\nUNTRUSTED TASK DATA AS JSON:\n' + json.dumps(payload, ensure_ascii=False)
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -157,7 +167,7 @@ def classify(client, event, payload, cwd):
             raise ValueError('Instruction classifier timed out; no session state advanced') from error
         if process.returncode:
             raise ValueError(f'Instruction classifier exited {process.returncode}: {stderr[-2000:]}')
-        if client == 'codex':
+        if backend == 'codex':
             result = json.loads(result_path.read_text(encoding='utf-8'))
         else:
             envelope = json.loads(stdout)
@@ -180,10 +190,34 @@ def instruction(path, label):
     return f'\n\n### {label}\nSource: {path}\n\n' + path.read_bytes().decode('utf-8')
 
 
+CURSOR_CONTEXT_LIMIT = 10000
+
+
+def session_id_of(event):
+    for key in ('session_id', 'conversation_id', 'sessionId', 'conversationId'):
+        value = event.get(key)
+        if isinstance(value, str) and value:
+            return value
+    raise ValueError('Hook input requires session_id')
+
+
+def cursor_context(text):
+    if len(text) <= CURSOR_CONTEXT_LIMIT:
+        return text
+    note = '\n\n[truncated to Cursor hook limit; read each cited source in full]'
+    return text[:CURSOR_CONTEXT_LIMIT - len(note)] + note
+
+
+def loaded_principle_text(root, state):
+    principles, _ = catalog(root, 'principles')
+    context = RULE_REMINDER + '\n\n' + principles['instructions']
+    for entry in state['loaded_principles']:
+        context += instruction(Path(entry['path']), entry['id'])
+    return context
+
+
 def route(client, mode, event):
-    session_id = event.get('session_id')
-    if not isinstance(session_id, str) or not session_id:
-        raise ValueError('Hook input requires session_id')
+    session_id = session_id_of(event)
     if mode == 'session' and event.get('source') != 'compact':
         return RULE_REMINDER
     root = Path(os.environ.get('AGENT_ROUTER_ROOT', '~/dotfiles/agents')).expanduser().resolve()
@@ -193,33 +227,41 @@ def route(client, mode, event):
     with state_path.with_suffix('.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = load_state(state_path)
+        if mode == 'compact':
+            state['reinject'] = True
+            atomic_json(state_path, state)
+            return ''
         if mode == 'session':
             if not state['loaded_principles']:
                 return RULE_REMINDER
-            principles, _ = catalog(root, 'principles')
-            context = RULE_REMINDER + '\n\n' + principles['instructions']
-            for entry in state['loaded_principles']:
-                context += instruction(Path(entry['path']), entry['id'])
-            return context
+            return loaded_principle_text(root, state)
         prompt = event.get('prompt')
         if not isinstance(prompt, str):
             raise ValueError('Prompt hook input requires prompt text')
-        cwd = Path(event.get('cwd', os.getcwd())).resolve()
+        cwd = Path(event.get('cwd') or os.environ.get('CURSOR_PROJECT_DIR') or os.environ.get('CLAUDE_PROJECT_DIR') or os.getcwd()).resolve()
         principles, principle_entries = catalog(root, 'principles')
         playbooks, playbook_entries = catalog(root, 'playbooks')
         loaded = {entry['id'] for entry in state['loaded_principles']}
-        payload = {'task_data': prompt, 'recent_messages': recent_messages(event.get('transcript_path'), client),
+        transcript = event.get('transcript_path') or os.environ.get('CURSOR_TRANSCRIPT_PATH')
+        payload = {'task_data': prompt, 'recent_messages': recent_messages(transcript, client),
                    'selected_playbook': state['selected_playbook'], 'loaded_principles': list(loaded),
                    'principle_scope': principles.get('scope', ''), 'principles': principle_entries,
                    'playbooks': playbook_entries}
         choice = classify(client, event, payload, cwd)
         context = ''
+        header_sent = False
+        if state.get('reinject'):
+            context = RULE_REMINDER
+            if state['loaded_principles']:
+                context = loaded_principle_text(root, state)
+                header_sent = True
+            state['reinject'] = False
         if state['selected_playbook'] is None and choice['playbook'] is not None:
             entry = playbook_entries[choice['playbook']]
             context += playbooks['instructions'] + instruction(root / entry['path'], entry['name'])
             state['selected_playbook'] = choice['playbook']
         new_principles = [value for value in choice['principles'] if value not in loaded]
-        if new_principles:
+        if new_principles and not header_sent:
             context += '\n\n' + principles['instructions']
         for selected in new_principles:
             entry = principle_entries[selected]
@@ -230,24 +272,42 @@ def route(client, mode, event):
         return context
 
 
+def emit(client, mode, context):
+    if client == 'cursor':
+        if mode == 'compact' or not context:
+            return
+        context = cursor_context(context)
+        payload = {'additional_context': context}
+        if mode == 'prompt':
+            payload['continue'] = True
+        print(json.dumps(payload, ensure_ascii=False))
+        return
+    if context:
+        name = 'UserPromptSubmit' if mode == 'prompt' else 'SessionStart'
+        print(json.dumps({'hookSpecificOutput': {'hookEventName': name, 'additionalContext': context}}, ensure_ascii=False))
+
+
 def main():
     if os.environ.get('AGENT_ROUTER_CHILD') == '1' or os.environ.get('PLAN_REVIEW_CHILD') == '1':
         return 0
     try:
         client, mode = sys.argv[1:]
-        if client not in ('codex', 'claude') or mode not in ('prompt', 'session'):
-            raise ValueError('Expected <codex|claude> <prompt|session>')
+        if client not in ('codex', 'claude', 'cursor') or mode not in ('prompt', 'session', 'compact'):
+            raise ValueError('Expected <codex|claude|cursor> <prompt|session|compact>')
+        if mode == 'compact' and client != 'cursor':
+            raise ValueError('Compaction reinjection is only wired for Cursor')
         event = json.load(sys.stdin)
         if not isinstance(event, dict):
             raise ValueError('Hook input must be an object')
-        context = route(client, mode, event)
-        if context:
-            name = 'UserPromptSubmit' if mode == 'prompt' else 'SessionStart'
-            print(json.dumps({'hookSpecificOutput': {'hookEventName': name, 'additionalContext': context}}, ensure_ascii=False))
+        emit(client, mode, route(client, mode, event))
         return 0
     except Exception as error:
         print(f'Instruction routing blocked: {error}', file=sys.stderr)
-        print(json.dumps({'decision': 'block', 'reason': f'Instruction routing failed: {error}'}))
+        message = f'Instruction routing failed: {error}'
+        if len(sys.argv) > 1 and sys.argv[1] == 'cursor':
+            print(json.dumps({'continue': False, 'user_message': message}))
+        else:
+            print(json.dumps({'decision': 'block', 'reason': message}))
         return 2
 
 

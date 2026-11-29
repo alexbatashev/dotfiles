@@ -13,6 +13,7 @@
 
 - Use subagents to protect the main session's context during large exploration, or when explicitly requested. Handle small tasks in the main session.
 - Start subagents with fresh context. Give each one a bounded task, the necessary facts and artifact paths, a stopping condition, and the expected result. Do not inherit or copy the conversation history, even when using the same model. In Codex, use `fork_turns: "none"`.
+- Starting any agent, whether a subagent or a project worker, put `Read <absolute path>/worker.md before anything else.` on the first line of its kickoff. Resolve `~/dotfiles/agents/worker.md` to a path the worker can read. If the file is unavailable to the worker, include its contents in the kickoff.
 - Treat subagents as disposable workers. Keep requirements, decisions, and final synthesis in the main session. Have agents return concise findings, evidence or artifact paths, and blockers. Keep their raw tool output and working notes out of the main thread.
 - Run at most 3 subagents at a time across the task, including nested agents. Close completed agents and start fresh ones as work progresses. Ask before exceeding the concurrent limit.
 
@@ -28,7 +29,7 @@ Configured hooks select applicable principle skills from `~/dotfiles/agents/prin
 
 ## Client capabilities
 
-These instructions are shared by Codex and Claude Code. Use the active client's available tools for todos, questions, subagents, and session history. Select models, reasoning levels, or speed modes only when the client exposes those choices; otherwise inherit its configured model. If delegation is unavailable, do the work in the main session and state any independent review you could not perform. For transcript reads, locate the requested session from client metadata and keep reads scoped to that workspace and task. Do not search unrelated projects' histories.
+These instructions are shared by Codex, Claude Code, and Cursor. Use the active client's available tools for todos, questions, subagents, and session history. Select models, reasoning levels, or speed modes only when the client exposes those choices; otherwise inherit its configured model. For an explicitly requested independent second opinion, prefer another vendor when the client supports it. If delegation is unavailable, do the work in the main session and state any independent review you could not perform. For transcript reads, locate the requested session from client metadata and keep reads scoped to that workspace and task. Do not search unrelated projects' histories.
 
 ## Autonomy
 

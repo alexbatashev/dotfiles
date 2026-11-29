@@ -95,6 +95,8 @@ const heading = (claim, text = '') => {
   if (claim.headed) return; claim.headed = true;
   say(`${'#'.repeat(claim.level + 1)} ${claim.aux ? text || claim.aux : `${claim.no} ${text}`.trim()}`);
   if (claim.at) say(`Place: \`${claim.at}\``);
+  if (claim.evidence) say(`Evidence: \`${claim.evidence}\``);
+  if (claim.check) say(`Check: \`${claim.check}\``);
 };
 const TOKEN = /<!--[\s\S]*?-->|<(?<skip>style|script|template)\b[\s\S]*?<\/\k<skip>>|<(?<close>\/?)doc-claim\b(?<claimAttrs>[^>]*)>|<(?<block>doc-(?!plan\b|claim\b)[a-z]+)\b(?<blockAttrs>[^>]*)>(?<inner>[\s\S]*?)<\/\k<block>>|<(?<text>h[1-3]|p|ul|ol)\b[^>]*>(?<textInner>[\s\S]*?)<\/\k<text>>/gi;
 
@@ -105,7 +107,7 @@ for (const { groups: g } of body.matchAll(TOKEN)) {
   else if (g.close === '') {
     const a = attrs(g.claimAttrs);
     const no = a.aux || (claim.no && !claim.aux ? `${claim.no}.` : '') + ++claim.kids;
-    stack.push({ no, level: claim.level + 1, kids: 0, aux: a.aux, at: a.at });
+    stack.push({ no, level: claim.level + 1, kids: 0, aux: a.aux, at: a.at, evidence: a.evidence, check: a.check });
   }
   else if (g.block) {
     if (!blocks[g.block]) continue;

@@ -78,7 +78,12 @@ class RoutingTests(unittest.TestCase):
 
     def context(self, result):
         self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)['hookSpecificOutput']['additionalContext'] if result.stdout else ''
+        if not result.stdout:
+            return ''
+        body = json.loads(result.stdout)
+        if 'hookSpecificOutput' in body:
+            return body['hookSpecificOutput']['additionalContext']
+        return body.get('additional_context', '')
 
     def calls(self):
         path = self.base/'calls'
@@ -297,6 +302,15 @@ class RoutingTests(unittest.TestCase):
     def test_installer_preserves_other_hooks_modes_and_is_idempotent(self):
         stop = [{'hooks':[{'type':'command','command':'python3 plan_review.py codex stop','timeout':240}]}]
         unrelated = {'hooks':[{'type':'command','command':'unchanged','extra':42}, {'type':'command','command':'python3 /unrelated/instruction_context.py'}]}
+        cursor_path = self.base/'.cursor/hooks.json'
+        cursor_path.parent.mkdir(exist_ok=True)
+        cursor_path.write_text(json.dumps({'version': 1, 'hooks': {
+            'sessionStart': [{'command': "bash '/herdr.sh' session"}],
+            'beforeSubmitPrompt': [
+                {'command': 'unchanged-prompt', 'timeout': 5},
+                {'command': f'python3 {self.base}/dotfiles/agents/hooks/instruction-routing/route_instructions.py cursor prompt', 'timeout': 1}],
+        }}))
+        cursor_path.chmod(0o640)
         for client, relative in (('codex','.codex/hooks.json'), ('claude','.claude/settings.json')):
             path = self.base/relative
             path.parent.mkdir(exist_ok=True)
@@ -324,14 +338,89 @@ class RoutingTests(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o777, 0o640)
             handler = settings['hooks']['UserPromptSubmit'][-1]['hooks'][0]
             self.assertEqual(handler.get('additionalContextLimit'), 0 if relative.startswith('.codex') else None)
+        cursor_settings = json.loads(cursor_path.read_bytes())
+        self.assertEqual(cursor_settings['version'], 1)
+        self.assertEqual(cursor_settings['hooks']['sessionStart'][0]['command'], "bash '/herdr.sh' session")
+        self.assertEqual(cursor_settings['hooks']['beforeSubmitPrompt'][0], {'command': 'unchanged-prompt', 'timeout': 5})
+        routed = {event: [entry['command'] for entry in cursor_settings['hooks'][event] if 'route_instructions.py' in entry.get('command', '')]
+                  for event in ('sessionStart', 'beforeSubmitPrompt', 'preCompact')}
+        script = f'python3 {self.base}/dotfiles/agents/hooks/instruction-routing/route_instructions.py'
+        self.assertEqual(routed['sessionStart'], [f'{script} cursor session'])
+        self.assertEqual(routed['beforeSubmitPrompt'], [f'{script} cursor prompt'])
+        self.assertEqual(routed['preCompact'], [f'{script} cursor compact'])
+        self.assertEqual(cursor_settings['hooks']['beforeSubmitPrompt'][-1]['timeout'], 120)
+        self.assertEqual(cursor_path.stat().st_mode & 0o777, 0o640)
+        values['.cursor/hooks.json'] = cursor_path.read_bytes()
         second = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(second.returncode, 0, second.stderr)
         for relative, value in values.items():
             self.assertEqual((self.base/relative).read_bytes(), value)
             backup = self.base/(relative+'.instruction-routing-backup')
             self.assertTrue(backup.exists())
-            self.assertIn('"matcher": "compact"', backup.read_text())
+        self.assertIn('"matcher": "compact"', (self.base/'.codex/hooks.json.instruction-routing-backup').read_text())
 
+
+    def test_cursor_prompt_classifies_with_claude_and_native_output(self):
+        self.choice('feature', ['principle-two'])
+        result = self.run_hook(client='cursor', model='grok-4.7', conversation_id='cursor-session', session_id=None)
+        body = json.loads(result.stdout)
+        self.assertTrue(body['continue'])
+        self.assertIn(self.playbook, body['additional_context'])
+        self.assertIn(self.p2, body['additional_context'])
+        args = self.calls()[-1]['args']
+        self.assertIn('--output-format', args)
+        self.assertNotIn('exec', args)
+        self.assertNotIn('--model', args)
+        self.assertNotIn('grok-4.7', args)
+
+    def test_cursor_session_reminder_and_compact_reinject(self):
+        self.assertEqual(self.run_hook(client='codex', mode='compact').returncode, 2)
+        self.env['FAKE_MODE'] = 'crash'
+        self.assert_reminder(self.context(self.run_hook(client='cursor', mode='session', source='startup')))
+        self.assertEqual(self.calls(), [])
+        self.env.pop('FAKE_MODE')
+        self.choice('feature', ['principle-two'])
+        self.assertIn(self.p2, self.context(self.run_hook(client='cursor', conversation_id='cursor-session', session_id=None)))
+        self.assertEqual(self.context(self.run_hook(client='cursor', mode='compact', conversation_id='cursor-session', session_id=None)), '')
+        self.choice(None, [])
+        context = self.context(self.run_hook(client='cursor', prompt='next', conversation_id='cursor-session', session_id=None))
+        self.assert_reminder(context)
+        self.assertIn(self.p2, context)
+        self.assertNotIn(self.playbook, context)
+        self.assertEqual(self.context(self.run_hook(client='cursor', prompt='again', conversation_id='cursor-session', session_id=None)), '')
+
+    def test_cursor_truncates_to_hook_limit_without_dropping_selection(self):
+        self.choice(None, ['principle-one'])
+        context = self.context(self.run_hook(client='cursor'))
+        self.assertLessEqual(len(context), 10000)
+        self.assertIn('SKILL.md', context)
+        self.assertIn('read each cited source in full', context)
+        self.assertEqual(json.loads(next(iter(self.snapshots().values())))['loaded_principles'][0]['id'], 'principle-one')
+
+    def test_cursor_transcript_uses_role_and_message_text(self):
+        transcript = self.base/'cursor.jsonl'
+        records = [
+            {'role': 'user', 'message': {'content': [{'type': 'text', 'text': 'old context'}]}},
+            {'role': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'response'}, {'type': 'tool_use', 'name': 'Shell', 'input': {}}]}},
+            {'role': 'user', 'message': {'content': [{'type': 'text', 'text': 'recent question'}]}},
+            {'role': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'recent answer'}]}},
+            {'role': 'tool', 'message': {'content': [{'type': 'text', 'text': 'SECRET TOOL OUTPUT'}]}},
+        ]
+        transcript.write_text('\n'.join(json.dumps(record) for record in records))
+        self.context(self.run_hook(client='cursor', prompt='continue', transcript_path=str(transcript)))
+        request = self.calls()[-1]['request']
+        self.assertIn('recent question', request)
+        self.assertIn('recent answer', request)
+        self.assertNotIn('SECRET TOOL OUTPUT', request)
+
+    def test_cursor_failure_uses_continue_false(self):
+        self.env['FAKE_MODE'] = 'crash'
+        result = self.run_hook(client='cursor')
+        self.assertEqual(result.returncode, 2)
+        body = json.loads(result.stdout)
+        self.assertIs(body['continue'], False)
+        self.assertIn('Instruction routing failed', body['user_message'])
+        self.assertEqual(self.snapshots(), {})
 
     def test_initial_prompt_routes_before_transcript_exists(self):
         self.choice('feature', ('principle-one',))

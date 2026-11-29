@@ -3,5 +3,9 @@ after = ".local/libexec/rig-link-agents"
 when = "always"
 
 [[hook]]
+after = ".local/libexec/rig-install-agent-hooks"
+when = "always"
+
+[[hook]]
 after = ".local/libexec/rig-configure-ai-providers"
 when = "always"

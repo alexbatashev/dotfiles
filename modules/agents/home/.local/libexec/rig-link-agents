@@ -27,13 +27,15 @@ link_skills() {
         old=$(readlink "$target")
         case "$old" in
             "$source_dir/skills/"*)
-                [ -e "$old" ] || rm "$target"
+                if [ ! -e "$old" ] || [ -L "$old" ]; then
+                    rm "$target"
+                fi
                 ;;
         esac
     done
     for source in "$source_dir"/skills/*; do
         [ -d "$source" ] || continue
-        link_file "$source" "$target_dir/$(basename "$source")"
+        link_file "$(readlink -f "$source")" "$target_dir/$(basename "$source")"
     done
 }
 
@@ -42,4 +44,35 @@ link_file "$source_dir/AGENTS.md" "$HOME/.codex/AGENTS.md"
 link_file "$source_dir/AGENTS.md" "$config_home/opencode/AGENTS.md"
 link_skills "$HOME/.claude/skills"
 link_skills "$HOME/.codex/skills"
+link_skills "$HOME/.cursor/skills"
+link_skills "$HOME/.gemini/config/skills"
 link_skills "$config_home/opencode/skills"
+
+marker='Managed by rig-link-agents.'
+rule_dir=$HOME/.cursor/rules
+rule=$rule_dir/agents.mdc
+if [ -e "$rule" ] && [ ! -L "$rule" ] && ! grep -q "$marker" "$rule"; then
+    echo "refusing to replace $rule" >&2
+    exit 1
+fi
+mkdir -p "$rule_dir"
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+cat > "$tmp" <<EOF
+---
+description: Managed by rig-link-agents. Shared agent rules.
+alwaysApply: true
+---
+
+EOF
+cat "$source_dir/AGENTS.md" >> "$tmp"
+if [ -L "$rule" ]; then
+    rm "$rule"
+fi
+if [ -f "$rule" ] && cmp -s "$tmp" "$rule"; then
+    rm "$tmp"
+    trap - EXIT
+    exit 0
+fi
+mv "$tmp" "$rule"
+trap - EXIT

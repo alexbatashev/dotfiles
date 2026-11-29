@@ -39,6 +39,7 @@ const cuts = [];
       : m.startsWith('<script data-htmlplan>') ? `<script src="${resolve(here, 'htmlplan.js')}" defer></script>` : '';
     cuts.push([idx - shift + keep.length, lines(m) - lines(keep)]); shift += m.length - keep.length; return keep; }); }
 const errors = [], warns = [], info = [];
+const archFlows = [], shapeSchemas = [], typeSchemas = [], pupSchemas = [];
 const err = (m) => errors.push(m), warn = (m) => warns.push(m);
 const lineOf = (idx) => html.slice(0, idx).split('\n').length + cuts.reduce((n, [at, k]) => n + (at <= idx ? k : 0), 0);
 const attrs = (s) => { const o = {}; s.replace(/([\w:.-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g, (m, k, a, b, c) => { o[k.toLowerCase()] = a ?? b ?? c ?? ''; return ''; }); return o; };
@@ -95,7 +96,7 @@ html = html.replace(/<(doc-(?!plan\b|claim\b)[a-z]+)\b([^>]*)>([\s\S]*?)<\/\1>/g
   try {
     for (const k of ['caption', 'label', 'title']) if (/[<>]/.test(a[k] || '')) err(`${at}: ${k}="…" contains < or > — use &lt; / &gt; (or ‹ ›) inside attributes`);
     if (/^doc-(flow|seq|schema|tree|calls|machine)$/.test(tag) && !/<script\s+type=["']?text\/(plain|source)/i.test(inner)) { const bare = inner.replace(/<template[\s\S]*?<\/template>|<doc-pin[\s\S]*?<\/doc-pin>/g, ''); const mm = bare.match(/<(?!!--)[^\s>]*/); if (mm) err(`${at}: source contains "${mm[0]}" — the browser will eat it as a tag. Wrap the block's text in <script type="text/plain">…</script> (then < > and <-> are safe)`); }
-    if (tag === 'doc-flow') { const m = NW.parseFlow(blockSrc(inner)); m.errors.forEach((e) => err(`${at}: ${e}`)); const n = m.order.length; if (!n) err(`${at}: no nodes`); if (n > 16) warn(`${at}: ${n} nodes — diagrams past ~12 stop being readable; split it or cut nodes`); Object.values(m.nodes).forEach((nd) => nd.label.split(/\s+/).forEach((w) => { if (w.length > 24) warn(`${at}: node "${nd.id}" has a ${w.length}-char word ("${w.slice(0, 20)}…") — it will force wide boxes; shorten or add a space`); })); if (!a.caption) warn(`${at}: no caption="" — say what the reader should notice`);
+    if (tag === 'doc-flow') { const m = NW.parseFlow(blockSrc(inner)); m.errors.forEach((e) => err(`${at}: ${e}`)); if (a.role === 'architecture') archFlows.push(m); const n = m.order.length; if (!n) err(`${at}: no nodes`); if (n > 16 && a.role !== 'architecture') warn(`${at}: ${n} nodes — diagrams past ~12 stop being readable; split it or cut nodes`); Object.values(m.nodes).forEach((nd) => nd.label.split(/\s+/).forEach((w) => { if (w.length > 24) warn(`${at}: node "${nd.id}" has a ${w.length}-char word ("${w.slice(0, 20)}…") — it will force wide boxes; shorten or add a space`); })); if (!a.caption) warn(`${at}: no caption="" — say what the reader should notice`);
       Object.values(m.nodes).forEach((nd) => { if ((nd.sub || '').length > 48) warn(`${at}: node "${nd.id}" sublabel is ${nd.sub.length} chars — it wraps to two lines max (~24 each); move the rest to indented detail`); });
       m.edges.forEach((e) => { if ((e.label || '').length > 44) warn(`${at}: edge ${e.from}->${e.to} label is ${e.label.length} chars (two lines of ~22 max) — shorten or explain in the caption`); });
       if (m.edges.some((e) => e.dash) && !a.dashed) warn(`${at}: uses --> but no dashed="…" — the legend will say "async / optional"; set dashed="what dashed means here"`);
@@ -106,6 +107,9 @@ html = html.replace(/<(doc-(?!plan\b|claim\b)[a-z]+)\b([^>]*)>([\s\S]*?)<\/\1>/g
       m.actors.forEach((ac) => { if (ac.label.length > 28) warn(`${at}: participant "${ac.label}" is long — ≤18 chars keeps lanes narrow`); });
       { const longestA = Math.max(...m.actors.map((ac) => Math.min(ac.label.length, ac.label.length > 18 ? Math.ceil(ac.label.length / 2) + 2 : 99))); const COL = Math.min(240, Math.max(112, Math.ceil(longestA * 7.4 + 44))); const W = 48 + m.actors.length * COL; const scale = Math.min(1, 348 / W); if (scale < 0.7 && m.actors.length < 5) warn(`${at}: ${m.actors.length} lanes × ${COL}px ≈ ${W}px → ${Math.round(scale * 100)}% on a phone — shorter participant names (longest sets every lane) or one fewer lane`);
         const once = m.actors.filter((ac) => m.steps.filter((st) => st.kind === 'msg' && (st.from === ac.id || st.to === ac.id)).length === 1); if (m.actors.length >= 4 && once.length) warn(`${at}: ${once.map((x) => x.label).join(', ')} appear${once.length === 1 ? 's' : ''} in exactly one message — fold into a "note over" and drop the lane`); } }
+    else if (tag === 'doc-schema' && a.role === 'shape') shapeSchemas.push({ a, at });
+    else if (tag === 'doc-schema' && a.role === 'types') typeSchemas.push({ a, at, body: blockSrc(inner).trim() });
+    else if (tag === 'doc-schema' && a.role === 'pup') pupSchemas.push({ a, at });
     else if (tag === 'doc-schema' && !(a.lang || a.src)) { warn(`${at}: no lang= — write the schema as text in the language that states it best (lang="ts", "sql", "proto"…); the field-table form is kept only for old pages`); const m = NW.parseSchema(blockSrc(inner)); m.errors.forEach((e) => err(`${at}: ${e}`)); if (!a.caption) warn(`${at}: no caption=""`); if (!m.entities.length) err(`${at}: no entities`); m.entities.forEach((e) => { if (!e.fields.length) warn(`${at}: entity ${e.name} has no fields (indent fields under it)`); }); }
     else if (tag === 'doc-calls') { const m = NW.parseCalls(blockSrc(inner)); m.errors.forEach((e) => err(`${at}: ${e}`)); const n = m.nodes.length; if (n > 60) warn(`${at}: ${n} rows — past ~40 the tree stops being scannable; split by entrypoint or use compact`); if (!m.nodes.some((x) => x.mark !== ' ')) warn(`${at}: no + − ~ rows — a call tree with no diff is a doc-tree of functions; mark what changes`); if (!a.caption) warn(`${at}: no caption="" — say what the reader should notice`);
       const noLoc = m.nodes.filter((x) => x.mark !== ' ' && !x.gap && !x.loc).length; if (noLoc > 2) warn(`${at}: ${noLoc} changed calls have no file — end the line with  @ path/file.ts:line  so the files list can be derived and the row can open its code`);
@@ -230,6 +234,7 @@ if (/<doc-plan\b/.test(html)) {
     if (t[4]) top.ex.push(t[4]); else if (t[5]) top.asks++; else if (t[6] != null && top.claim == null && !top.ex.length && !top.kids.length) top.claim = stripTags(t[6]).replace(/\s+/g, ' ').trim();
   }
   if (stack.length > 1) err(`${stack.length - 1} <doc-claim> left open — every claim needs its </doc-claim>`);
+  const review = basename(inPath) === 'plan.html';
   const walk = (n) => { const at = `claim ${n.no}`;
     if (n.claim == null && !n.a.at) err(`${at}: no claim — the first child must be a <p> with one sentence (or give it at="path:line")`);
     if (n.claim && wc(n.claim) > 16) warn(`${at}: the claim is ${wc(n.claim)} words — one short sentence (≤ ~12) that can be true or false`);
@@ -238,12 +243,58 @@ if (/<doc-plan\b/.test(html)) {
     if (!n.ex.length && !n.kids.length && n.a.aux !== 'scope') warn(`${at}: nothing under it — add the exhibit that proves it`);
     if (n.kids.length > 5) warn(`${at}: ${n.kids.length} child claims — 5 at most; group them`);
     if (n.l > 3) warn(`${at}: level ${n.l} — three levels at most (what › how › where)`);
+    if (review && n.l <= 2 && !n.a.aux) {
+      if (!n.a.evidence) err(`${at}: no evidence="path" — point at the prototype log, the measurement, or the architect note`);
+      else if (!findFile(n.a.evidence)) err(`${at}: evidence "${n.a.evidence}" is not a file under --root or the plan folder`);
+      if (!String(n.a.check || '').trim()) err(`${at}: no check="command" — the command that produces the evidence again`);
+    }
     n.kids.forEach(walk); };
   const tops = root.kids.filter((k) => !k.a.aux); if (tops.length > 5) warn(`doc-plan: ${tops.length} top-level claims — 5 at most, plus aux="shared" and aux="scope"`);
   if (root.kids.length && !root.kids.some((k) => k.a.aux === 'scope')) warn('doc-plan: no <doc-claim aux="scope"> — end with what is not changing');
   const i = root.kids.findIndex((k) => k.a.aux); if (i >= 0 && root.kids.slice(i).some((k) => !k.a.aux)) warn('doc-plan: aux claims go last');
   root.kids.forEach(walk);
   const nAsk = (flat.match(/<doc-ask\b/g) || []).length; if (nAsk > 6) warn(`doc-plan: ${nAsk} decisions — 2 to 5; ask only about forks that change what you build, and default the rest`);
+  if (review) {
+    if (archFlows.length !== 1) err(`plan.html needs one <doc-flow role="architecture">, found ${archFlows.length}`);
+    const drawn = new Set(); let arrows = 0;
+    for (const e of archFlows[0]?.edges || []) { arrows += e.both ? 2 : 1; drawn.add(`${e.from}->${e.to}`); if (e.both) drawn.add(`${e.to}->${e.from}`); }
+    if (archFlows.length === 1 && arrows < 1) err('architecture diagram has no arrows');
+    if (arrows >= 20) err(`architecture diagram has ${arrows} arrows — keep it under 20`);
+    if (typeSchemas.length !== 1) err(`plan.html needs one <doc-schema role="types">, found ${typeSchemas.length}`);
+    else if (!typeSchemas[0].a.lang) err(`${typeSchemas[0].at}: role="types" needs lang=`);
+    else if (!typeSchemas[0].body && !(typeSchemas[0].a.src && findFile(typeSchemas[0].a.src))) err(`${typeSchemas[0].at}: role="types" needs a body or a src file that exists`);
+    if (shapeSchemas.length !== 1) err(`plan.html needs one <doc-schema role="shape" src="bylaw.toml">, found ${shapeSchemas.length}`);
+    else {
+      const src = shapeSchemas[0].a.src;
+      const file = src && findFile(src);
+      if (!file) err(`${shapeSchemas[0].at}: role="shape" src="${src || ''}" is not a file under --root or the plan folder`);
+      else {
+        const toml = readFileSync(file, 'utf8');
+        const allowed = new Set();
+        for (const part of toml.split('[[rule.dependencies]]').slice(1)) {
+          const chunk = part.split('\n[[')[0];
+          const from = chunk.match(/\bfrom\s*=\s*"([^"]+)"/);
+          const allow = chunk.match(/\bmay_depend_on\s*=\s*\[([^\]]*)\]/);
+          if (!from || !allow) continue;
+          for (const to of allow[1].matchAll(/"([^"]+)"/g)) if (to[1] !== from[1]) allowed.add(`${from[1]}->${to[1]}`);
+        }
+        const missing = [...drawn].filter((e) => !allowed.has(e));
+        const extra = [...allowed].filter((e) => !drawn.has(e));
+        if (missing.length) err(`architecture arrows with no bylaw may_depend_on: ${missing.join(', ')}`);
+        if (extra.length) err(`bylaw may_depend_on with no architecture arrow: ${extra.join(', ')}`);
+        const hasAnswer = toml.split('[[rule]]').slice(1).some((part) => {
+          const chunk = part.split('\n[[')[0];
+          return /id\s*=\s*"no-answer-table"/.test(chunk) && /kind\s*=\s*"forbid-dependencies"/.test(chunk);
+        });
+        if (!hasAnswer) err(`${shapeSchemas[0].at}: ${src} has no [[rule]] with id = "no-answer-table" and kind = "forbid-dependencies"`);
+      }
+    }
+    for (const pup of pupSchemas) {
+      const file = pup.a.src && findFile(pup.a.src);
+      if (!file) err(`${pup.at}: role="pup" src="${pup.a.src || ''}" is not a file under --root or the plan folder`);
+      else if (!/function_lint|module_lint|struct_lint/.test(readFileSync(file, 'utf8'))) err(`${pup.at}: ${pup.a.src} has no function_lint, module_lint, or struct_lint`);
+    }
+  }
 }
 
 for (const m of html.matchAll(/<doc-changes\b([^>]*)>/g)) { const a = attrs(m[1]); if (!['new', 'changed', 'deleted'].some((k) => parseInt(a[k], 10) > 0)) warn(`line ${lineOf(m.index)} <doc-changes>: give new="N", changed="N" or deleted="N" (files) — with none it draws nothing`); }

@@ -13,7 +13,7 @@ Identify assumptions that could change the result. Inspect useful precedent or b
 
 Write the caller's usage before deriving types, signatures, and module boundaries. Sketch only enough to make consequential choices reviewable. The sketch can be prose, pseudocode, or types. Do not introduce stub code merely to satisfy a phase.
 
-Compare distinct alternatives when the choice is uncertain and consequential. Follow established patterns when they fit. Use [the rationale template](references/rationale-template.md) for a larger design and [the design checks](references/design-red-flags.md) when reviewing its shape.
+Compare distinct alternatives when the choice is uncertain and consequential. Pick the one where each piece of state has one owner, each task has one way to do it, and callers need to know least. Follow established patterns when they fit. Use [the rationale template](references/rationale-template.md) for a larger design and [the design checks](references/design-red-flags.md) when reviewing its shape.
 
 When implementing, treat the sketch as a proposal informed by evidence. Record consequential discoveries and changes of approach. Revisit the design when the same workaround appears repeatedly, callers need internal knowledge, or types require repeated escape hatches. An isolated edge case does not by itself justify a rewrite.
 

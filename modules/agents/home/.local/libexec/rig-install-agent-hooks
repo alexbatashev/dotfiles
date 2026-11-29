@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+
+config_home=${XDG_CONFIG_HOME:-"$HOME/.config"}
+repo=$(sed -n '1p' "$config_home/rig/repo")
+exec python3 "$repo/agents/hooks/instruction-routing/install.py"

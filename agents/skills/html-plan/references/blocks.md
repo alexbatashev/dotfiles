@@ -13,7 +13,11 @@ Everything the reader can see is a comment target: claims, code lines, call rows
 | `open="0…3"` or `open="needs"` | `doc-plan` | how far the tree starts open. Default `0`: every claim closed, so the page starts as the list of level-1 claims. Leave it at the default. `needs` opens only the paths to decisions |
 | `aux="shared"` / `aux="scope"` | `doc-claim` | the two unnumbered last branches |
 | `at="path:line"` | level-3 `doc-claim` | a tap on the call row with the same `@ path:line` opens this claim. With no `<p>`, the file name becomes the claim |
+| `evidence="path"` | level-1 and level-2 `doc-claim` | a file that exists under `--root` or beside `plan.html`. The prototype log, the measurement, or the architect note |
+| `check="command"` | level-1 and level-2 `doc-claim` | the command that produces that evidence again |
 | `id` | `doc-claim` | for links: `<a href="#id">`. A link into a closed claim opens the way to it |
+
+On a file named `plan.html`, pack rejects a level-1 or level-2 claim that lacks `evidence` or `check`, and it rejects an evidence path that is not a file. Aux claims do not carry them.
 
 The first child of a claim is a `<p>` with the claim; `<code>` and `<b>` are fine inside it. Then one exhibit. Then, if needed, a `doc-ask` or a `doc-note`. Then child claims.
 
@@ -185,7 +189,7 @@ export async function assertUnderLimit(userId: string) {
 Reach for these only when nothing above fits.
 
 ```html
-<doc-flow caption="Two stores feed one function.">       <!-- parts and how they connect; ≤ 12 nodes, 2–3 columns -->
+<doc-flow role="architecture" caption="The only dependencies.">  <!-- one per plan.html; 1 to 19 arrows. A two-way arrow counts as two. -->
 <script type="text/plain">
 api  = API / routes.ts
 db   = scheduled_messages [db]
@@ -196,7 +200,13 @@ api -> db : insert
 wk -> db : claim
 </script>
 </doc-flow>
+```
 
+`role="architecture"` is the one diagram on `plan.html`. Node ids are the bylaw selector names. Pack counts arrows and checks that each `a -> b` is a `may_depend_on` pair from `a` to `b` in the file cited by `<doc-schema role="shape" src="bylaw.toml">`, and that each such pair is an arrow. That file also needs a `[[rule]]` with `id = "no-answer-table"` and `kind = "forbid-dependencies"`. Leave `role` off for any other diagram.
+
+`<doc-schema role="types" lang="rust">` is the public types. `<doc-schema role="pup" src="lint.rs">` is a cargo-pup lint, required only when the plan includes that block. `<doc-draft role="tutorial">` is the caller tutorial. Pack does not require the tutorial.
+
+```html
 <doc-tree caption="One new folder.">                       <!-- which files exist -->
 <script type="text/plain">
 server/src/
@@ -225,3 +235,4 @@ node runtime/pack.mjs plan.html [--root <repo>]… [-o out.html] [--lint-only] [
 - Inlines the runtime and local images into the page itself. A packed page is still the source: pack it again after an edit, and it refreshes the runtime and everything marked `data-packed`.
 - `--artifact <out.html>` also writes the page without its own `<html>` and `<body>`, for a host that adds them. Write it to a scratch folder, not the plan directory.
 - Errors stop the write. Warnings are budgets for words and phone width: fix them or accept them knowingly.
+- A file named `plan.html` also fails when the architecture diagram, the types, the `bylaw.toml` edges, `no-answer-table`, or a level-1 or level-2 `evidence` / `check` pair is missing or does not match.

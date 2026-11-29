@@ -57,7 +57,11 @@ playbooks:
   name: Worktree and simulator cleanup
   when: 'Reclaiming local disk by pruning merged or abandoned git worktrees and stale iOS simulators ("what''s using my disk", "clean up worktrees", "prune safe-to-prune worktrees", "free up space", "delete old simulators"). File: `playbooks/worktree-cleanup.md`.'
   path: playbooks/worktree-cleanup.md
-- id: plan
-  name: Implementing a plan
-  when: 'Implementing an existing HTML plan'
-  path: playbooks/plan.md
+- id: draft-a-plan
+  name: Draft a plan
+  when: 'Write or revise an HTML plan for review before any implementation. The deliverable is plan.html. Do not build the change.'
+  path: playbooks/draft-a-plan.md
+- id: implement-a-plan
+  name: Implement a plan
+  when: 'Implement an existing HTML plan the user explicitly told you to build. plan.html already exists.'
+  path: playbooks/implement-a-plan.md
