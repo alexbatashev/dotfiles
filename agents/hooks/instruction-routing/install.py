@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Install instruction-routing hooks for Codex, Claude, and Cursor."""
+"""Install instruction-routing hooks for Claude and Cursor and retire the Codex hooks."""
 import argparse
 import json
 from pathlib import Path
 import shlex
 import shutil
 import stat
-import sys
 
 from route_instructions import atomic_json
 
-FILES = ('route_instructions.py', 'classifier-prompt.txt', 'route-schema.json', 'install.py', 'test_routing.py')
+FILES = ('route_instructions.py', 'jev.py', 'install.py', 'test_routing.py',
+         'check_completion.py')
 
 
 def owned(command, destination):
@@ -19,6 +19,39 @@ def owned(command, destination):
     except ValueError:
         return False
     return str(destination / 'route_instructions.py') in words
+
+
+def remove_codex_hooks(home):
+    path = home / '.codex/hooks.json'
+    if not path.exists():
+        return
+    destination = home / 'dotfiles/agents/hooks/instruction-routing'
+    router = str(destination / 'route_instructions.py')
+    commands = {
+        'SessionStart': shlex.join(['python3', router, 'codex', 'session']),
+        'UserPromptSubmit': shlex.join(['python3', router, 'codex', 'prompt']),
+        'Stop': shlex.join(['python3', str(destination / 'check_completion.py')]),
+        'PreToolUse': shlex.join(['python3', str(destination / 'check_implementation.py')]),
+    }
+    settings = json.loads(path.read_text(encoding='utf-8'))
+    hooks = settings.get('hooks', {})
+    changed = False
+    for event, command in commands.items():
+        groups = hooks.get(event, [])
+        kept = []
+        for group in groups:
+            remaining = [h for h in group['hooks']
+                         if not (h.get('type') == 'command' and h.get('command') == command)]
+            if remaining or not group['hooks']:
+                kept.append(dict(group, hooks=remaining))
+        if kept != groups:
+            changed = True
+            if kept:
+                hooks[event] = kept
+            else:
+                del hooks[event]
+    if changed:
+        write_settings(path, settings)
 
 
 def install(home):
@@ -35,28 +68,29 @@ def install(home):
             if not backup.exists():
                 shutil.copy2(target, backup)
         shutil.copy2(source, target)
-    for client, relative in (('codex', '.codex/hooks.json'), ('claude', '.claude/settings.json')):
-        path = home / relative
-        settings = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
-        before = json.dumps(settings, sort_keys=True)
-        hooks = settings.setdefault('hooks', {})
-        for event, mode in (('UserPromptSubmit', 'prompt'), ('SessionStart', 'session')):
-            groups = []
-            for group in hooks.get(event, []):
-                remaining = [handler for handler in group['hooks'] if not owned(handler.get('command', ''), destination)]
-                if remaining:
-                    groups.append(dict(group, hooks=remaining))
-            handler = {'type': 'command', 'command': 'python3 ' + shlex.quote(str(destination / 'route_instructions.py')) + f' {client} {mode}', 'timeout': 120}
-            if client == 'codex':
-                handler['additionalContextLimit'] = 0
-            group = {'hooks': [handler]}
-            groups.append(group)
-            hooks[event] = groups
-        if before == json.dumps(settings, sort_keys=True):
-            continue
-        write_settings(path, settings)
+    remove_codex_hooks(home)
+    install_claude(home, destination)
     install_cursor(home, destination)
     return destination
+
+
+def install_claude(home, destination):
+    path = home / '.claude/settings.json'
+    settings = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+    before = json.dumps(settings, sort_keys=True)
+    hooks = settings.setdefault('hooks', {})
+    for event, mode in (('UserPromptSubmit', 'prompt'), ('SessionStart', 'session')):
+        groups = []
+        for group in hooks.get(event, []):
+            remaining = [handler for handler in group['hooks'] if not owned(handler.get('command', ''), destination)]
+            if remaining:
+                groups.append(dict(group, hooks=remaining))
+        handler = {'type': 'command', 'command': 'python3 ' + shlex.quote(str(destination / 'route_instructions.py')) + f' claude {mode}', 'timeout': 120}
+        group = {'hooks': [handler]}
+        groups.append(group)
+        hooks[event] = groups
+    if before != json.dumps(settings, sort_keys=True):
+        write_settings(path, settings)
 
 
 def write_settings(path, settings):
@@ -81,14 +115,18 @@ def install_cursor(home, destination):
     if not isinstance(hooks, dict):
         raise ValueError('Cursor hooks.json hooks must be an object')
     script = 'python3 ' + shlex.quote(str(destination / 'route_instructions.py'))
-    for event, mode in (('sessionStart', 'session'), ('beforeSubmitPrompt', 'prompt'), ('preCompact', 'compact')):
+    for event, mode in (('sessionStart', 'session'), ('beforeSubmitPrompt', 'prompt'), ('preCompact', None)):
         entries = []
         for entry in hooks.get(event) or []:
             if isinstance(entry, dict) and owned(entry.get('command', ''), destination):
                 continue
             entries.append(entry)
-        entries.append({'command': f'{script} cursor {mode}', 'timeout': 120})
-        hooks[event] = entries
+        if mode:
+            entries.append({'command': f'{script} cursor {mode}', 'timeout': 120})
+        if entries:
+            hooks[event] = entries
+        else:
+            hooks.pop(event, None)
     if before != json.dumps(settings, sort_keys=True):
         write_settings(path, settings)
 
@@ -96,5 +134,11 @@ def install_cursor(home, destination):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--home', type=Path, default=Path.home())
+    parser.add_argument('--remove-codex-hooks', '--codex-stop-only', '--codex-checks-only',
+                        action='store_true', help='Only remove the managed Codex hooks')
     args = parser.parse_args()
-    print(install(args.home.expanduser().resolve()))
+    home = args.home.expanduser().resolve()
+    if args.remove_codex_hooks:
+        remove_codex_hooks(home)
+    else:
+        print(install(home))

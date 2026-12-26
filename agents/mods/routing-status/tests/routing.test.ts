@@ -7,15 +7,14 @@ const BAND = {
   props: { hasSurvey: false, isWorking: false, maxRows: 4, bodyColumns: 100,
     scroll: { offset: 0, bodyRows: 4 }, view: {} },
 } as const;
-const state = (count: number, playbook: string | null = 'bug-fix') => JSON.stringify({
+const state = (playbook: string | null = 'bug-fix') => JSON.stringify({
   version: 1, selected_playbook: playbook,
-  loaded_principles: Array.from({ length: count }, (_, i) => ({ id: `p${i}`, path: `/skills/p${i}` })),
 });
 
 function fixtures(on, env = { HOME: '/home/test' }) {
   const clock = mock.clock(on);
   mock.env(on, env);
-  const source = { id: 'abc', exists: true, raw: state(7), denied: false, paths: [] as string[], hold: null as null | Promise<void>, readStarted: null as null | (() => void) };
+  const source = { id: 'abc', exists: true, raw: state(), denied: false, paths: [] as string[], hold: null as null | Promise<void>, readStarted: null as null | (() => void) };
   on('session.id', () => ({ value: source.id }));
   on('fs.exists', ($, e) => { source.paths.push(e.path); return { value: source.exists }; });
   on('fs.read', async () => {
@@ -37,26 +36,26 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     await start($);
     for (const isWorking of [false, true]) {
       const ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, isWorking } });
-      expect(await ui.find({ type: 'Text', text: 'Bug fix · 7 principles' })).toBeDefined();
+      expect(await ui.find({ type: 'Text', text: 'Bug fix' })).toBeDefined();
       expect(await ui.find({ type: 'Text', text: 'Existing band' })).toBeDefined();
       await ui.unmount();
     }
   });
 }
 
-test('missing state shows no playbook, then polls updates and singular count', async ($, on) => {
+test('missing state shows no playbook, then polls updates', async ($, on) => {
   const { source, clock } = fixtures(on);
   source.exists = false;
   await start($);
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' });
-  expect(await ui.find({ type: 'Text', text: 'No playbook · 0 principles' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'No playbook' })).toBeDefined();
   source.exists = true;
-  source.raw = state(1, null);
+  source.raw = state(null);
   await clock.advance(1000);
-  expect(await ui.find({ type: 'Text', text: 'No playbook · 1 principle' })).toBeDefined();
-  source.raw = state(3, 'feature');
+  expect(await ui.find({ type: 'Text', text: 'No playbook' })).toBeDefined();
+  source.raw = JSON.stringify({ version: 1, selected_playbook: 'feature', obsolete: true });
   await clock.advance(1000);
-  expect(await ui.find({ type: 'Text', text: 'Feature · 3 principles' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'Feature' })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: 'Existing band' })).toBeDefined();
   expect(source.paths[0]).toBe(`/home/test/.local/state/agent-routing/claude/${HASH}.json`);
 });
@@ -67,34 +66,34 @@ test('malformed and unreadable state show unavailable and recover', async ($, on
   await start($);
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' });
   expect(await ui.find({ type: 'Text', text: 'Routing state unavailable' })).toBeDefined();
-  for (const raw of [state(2).replace('"p1"', '"p0"'), '{"version":2}', state(1).replace('/skills/p0', 'relative')]) {
+  for (const raw of ['{"version":1}', '{"version":2,"selected_playbook":null}', '{"version":1,"selected_playbook":42}']) {
     source.raw = raw;
     await clock.advance(1000);
     expect(await ui.find({ type: 'Text', text: 'Routing state unavailable' })).toBeDefined();
   }
-  source.raw = state(2);
+  source.raw = state();
   source.denied = true;
   await clock.advance(1000);
   expect(await ui.find({ type: 'Text', text: 'Routing state unavailable' })).toBeDefined();
   source.denied = false;
   await clock.advance(1000);
-  expect(await ui.find({ type: 'Text', text: 'Bug fix · 2 principles' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'Bug fix' })).toBeDefined();
 });
 
-test('clear and session changes discard old labels; compact does not inflate count', async ($, on) => {
+test('clear and session changes discard old labels; compact refreshes the playbook', async ($, on) => {
   const { source, clock } = fixtures(on);
   await start($);
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' });
   source.id = 'new-session';
   source.exists = false;
   await $.classic.SessionStart({ source: 'clear' });
-  expect(await ui.find({ type: 'Text', text: 'No playbook · 0 principles' })).toBeDefined();
-  expect(await ui.find({ type: 'Text', text: 'Bug fix · 7 principles' })).toBeUndefined();
+  expect(await ui.find({ type: 'Text', text: 'No playbook' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'Bug fix' })).toBeUndefined();
   source.exists = true;
-  source.raw = state(2);
+  source.raw = state();
   await $.classic.SessionStart({ source: 'compact' });
   await clock.advance(2000);
-  expect(await ui.find({ type: 'Text', text: 'Bug fix · 2 principles' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'Bug fix' })).toBeDefined();
 });
 
 test('override root expands home exactly like the router', async ($, on) => {
@@ -108,7 +107,7 @@ test('a stale in-flight read cannot restore the previous session label', async (
   await start($);
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' });
   let release!: () => void;
-  source.raw = state(9);
+  source.raw = state();
   source.hold = new Promise<void>(resolve => { release = resolve; });
   const entered = new Promise<void>(resolve => { source.readStarted = resolve; });
   const pending = clock.advance(1000);
@@ -120,16 +119,16 @@ test('a stale in-flight read cannot restore the previous session label', async (
   source.hold = null;
   await pending;
   await clearing;
-  expect(await ui.find({ type: 'Text', text: 'No playbook · 0 principles' })).toBeDefined();
-  expect(await ui.find({ type: 'Text', text: 'Bug fix · 9 principles' })).toBeUndefined();
+  expect(await ui.find({ type: 'Text', text: 'No playbook' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'Bug fix' })).toBeUndefined();
 });
 
 
-test('narrow layouts keep the principle count visible', async ($, on) => {
+test('narrow layouts truncate the playbook name', async ($, on) => {
   const { source } = fixtures(on);
-  source.raw = state(7, 'a-very-long-playbook-name');
+  source.raw = state('a-very-long-playbook-name');
   await start($);
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal', viewport: { ...BAND.viewport, columns: 22 },
     props: { ...BAND.props, bodyColumns: 22 } });
-  expect(await ui.find({ type: 'Text', text: 'A very… · 7 principles' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'A very long playbook …' })).toBeDefined();
 });

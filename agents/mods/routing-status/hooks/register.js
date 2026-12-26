@@ -1,33 +1,19 @@
 const UNAVAILABLE = 'Routing state unavailable';
-const EMPTY = 'No playbook · 0 principles';
+const EMPTY = 'No playbook';
 
 function routingLabel(raw) {
   const value = JSON.parse(raw);
-  if (!value || value.version !== 1 || !Array.isArray(value.loaded_principles) ||
+  if (!value || value.version !== 1 ||
       !(value.selected_playbook === null || typeof value.selected_playbook === 'string')) {
     throw new Error('Invalid routing state');
   }
-  const ids = new Set();
-  for (const entry of value.loaded_principles) {
-    if (!entry || typeof entry.id !== 'string' || !entry.id || ids.has(entry.id) ||
-        typeof entry.path !== 'string' || !entry.path.startsWith('/')) {
-      throw new Error('Invalid principle state');
-    }
-    ids.add(entry.id);
-  }
   const slug = value.selected_playbook;
-  const name = slug === null ? 'No playbook' : slug.replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase());
-  return `${name} · ${ids.size} ${ids.size === 1 ? 'principle' : 'principles'}`;
+  return slug === null ? EMPTY : slug.replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase());
 }
 
 function fitLabel(label, width) {
   if (!width || label.length <= width) return label;
-  const separator = label.lastIndexOf(' · ');
-  if (separator < 0) return label.slice(0, Math.max(0, width - 1)) + '…';
-  const count = label.slice(separator + 3);
-  const available = width - count.length - 3;
-  if (available < 2) return count;
-  return label.slice(0, available - 1) + '… · ' + count;
+  return label.slice(0, width - 1) + '…';
 }
 
 async function publish($, state, label) {

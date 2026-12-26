@@ -3,7 +3,6 @@
   "additionalProperties": false,
   "required": [
     "playbook",
-    "principles",
     "reason"
   ],
   "properties": {
@@ -12,12 +11,6 @@
         "string",
         "null"
       ]
-    },
-    "principles": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
     },
     "reason": {
       "type": "string"

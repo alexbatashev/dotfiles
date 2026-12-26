@@ -2,20 +2,10 @@
 
 **You own the design. Plan, review, verify.** Delegate implementation. Stay in the lead.
 
-1. `how` over the affected subsystem.
-2. `architect` for the shape.
-3. When work fans out, write the throughput checkpoint as four todo items. A dimension that genuinely does not apply (single file) keeps its item with `n/a: <reason>` rather than being dropped:
-   - **Blocking first steps.** Gates run before fan-out.
-   - **Independent workstreams.** Disjoint files, services, or layers parallelize. Shared writes serialize.
-   - **Shared mutable state.** Default to splitting the target (the **separate-before-serializing-shared-state** principle skill). Serialize only for real invariants.
-   - **Smallest safe decomposition.** If one worker is best, name why.
-4. Delegate code-writing to a subagent using your configured feature model with a specific scope (file paths, named data shape and its organizing structure per **principle-model-the-domain**, a state machine over scattered booleans, a table/registry over branching, a typed model over repeated shape assumptions, chosen before the delegate writes logic, and success criteria). When a consequential design choice is still unresolved, compare competing implementations before choosing. Use only the delegation and model choices the client supports. Mandatory: no skip-with-reason escape, and Laziness Protocol does not override it (the gain is review separation, not lines saved). A subagent forbidden to spawn satisfies this by owning the diff directly with the same review separation. No "standing by" reply that waits on a nested agent. Surgical edits, re-ground against the source for upstream-derived files. Port shared-primitive improvements to all consumers and verify each.
-5. Verify on the matching surface. "Inconclusive" or wrong-surface is not a pass. Flag it.
-6. Rebase into small, ordered commits. Stack follow-ups.
-   Use the **sequence-verifiable-units** principle skill, building, verifying, and committing each small unit before the next.
-7. If the design is contested, `interrogate` before shipping.
-8. Use the **create-pr** skill.
+1. Start by reading initial user prompt. It must contain goal, context, boundaries and definition of done. If anything is missing, use outcome realization playbook first to identify it.
+2. Trace the affected subsystem.
+3. Delegate code-writing to a subagent using your configured feature model with a specific scope (file paths, relevant design constraints, and success criteria). Pick each subagent's reasoning level for the job, per the Subagents section. When multiple valid designs exist, compare them against the acceptance criteria and have the selected design independently reviewed. Mandatory: no skip-with-reason escape, and Laziness Protocol does not override it (the gain is review separation, not lines saved). A subagent forbidden to spawn satisfies this by owning the diff directly with the same review separation. No "standing by" reply that waits on a nested agent. Surgical edits, re-ground against the source for upstream-derived files. Port shared-primitive improvements to all consumers and verify each. Commit liberally.
+4. Verify on the matching surface. "Inconclusive" or wrong-surface is not a pass. Flag it.
+5. Work until the definition of done is reached.
 
-Code-coupled work (one feature, one migration) goes to a single owner with the checkpoint inline when work fans out. If that owner needs to fan out, do it after the blocking phase. Parent-level fan-out is for slices that produce independent artifacts (audits, cross-subsystem investigations, competing experiments). Rewrite the checkpoint at phase boundaries. Spawn a fresh owner rather than chaining interrupts.
-
-**Reply:** what you built, what you chose and why, the throughput checkpoint if used, open decisions. Tables for design alternatives.
+**Reply:** what you built, how you verified it, and any open decisions.

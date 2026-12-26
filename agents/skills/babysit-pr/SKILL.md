@@ -9,7 +9,7 @@ Declare the mode in your first line, before any poll. Modes: `drive` loops to me
 
 Identify the requested PR and inspect its current head, checks, and review findings using the available forge tools. Order: conflicts, threads, CI. Report a conflict or a stale base with the branch that needs updating. Stop there when it blocks the requested work. Rebase, retarget, or force-push only with explicit authorization. Monitor with waits appropriate to the expected check duration in `drive`.
 
-In `check`, stop after reporting status. In `drive` and `threads-only`, verify review findings before fixing them. In `drive`, also investigate CI failures and fix those caused by the PR. Run affected checks for changes you make. In `drive`, wait for required CI results on the updated head. Record unrelated work in the shared side-quest list.
+In `check`, stop after reporting status. In `drive` and `threads-only`, verify review findings before fixing them. In `drive`, also investigate CI failures and fix those caused by the PR. Run affected checks for changes you make. In `drive`, wait for required CI results on the updated head.
 
 If a tool is blocked by sandbox access, retry through the supported permission flow. A genuine authentication failure needs authentication to be restored. Do not assume every failure is a sandbox problem.
 
