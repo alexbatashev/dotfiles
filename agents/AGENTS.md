@@ -72,14 +72,3 @@ a task matches the playbook description and intention.
 - Require my explicit approval for weaker conclusions, extra hypotheses,
   narrower input domains or expansions of the trusted computing base.
 
-## Independent acceptance review
-
-- Before declaring completion, start a fresh reviewer with the original
-  user request, subsequent clarifications, acceptance criteria, actual
-  implementation and verification artifacts. Do not give the reviewer
-  the implementer's completion narrative.
-- Have the reviewer check the criteria against the original request and
-  actively seek counterexamples where every automated check passes
-  while a user requirement remains unsatisfied.
-- Resolve every finding or obtain explicit user acceptance of it.
-  After fixes, repeat the review with a fresh reviewer.
